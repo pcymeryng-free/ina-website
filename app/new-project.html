@@ -165,8 +165,19 @@
       <div class="wizard-panel" data-step="1">
         <div class="field"><label for="pname"><span data-i18n="np.f.name">Project name</span></label><input id="pname" type="text" required></div>
 
+        <!-- Verticals (migration_v86): the sector(s) this digital
+             infrastructure serves — a second axis next to the project
+             type. Picking one suggests the most relevant types for it,
+             from INA's "Infraestructura digital por vertical" survey (see
+             VERTICAL_TYPE_RELEVANCE in assets/platform.js). -->
+        <div class="field" style="margin-top:18px;"><label><span data-i18n="np.f.verticals">Vertical(s) — optional</span></label>
+          <div class="chk-group" id="pVerticals"></div>
+          <p style="font-size:12px; color:var(--muted); margin-top:8px;"><span data-i18n="np.f.verticals.help">The sector(s) this infrastructure is built for. Leave empty for general connectivity (households, communities, public sector).</span></p>
+        </div>
+
         <div class="field" style="margin-top:18px;"><label for="ptype"><span data-i18n="np.f.type">Project type</span></label>
           <select id="ptype" required></select>
+          <div id="verticalTypeHint" style="display:none; font-size:12.5px; margin-top:8px; line-height:1.6;"></div>
         </div>
 
         <!-- Who submitted/generated this project and what kind of
@@ -722,6 +733,80 @@
   }
   renderTypeOptions();
 
+  /* ---------- Verticals (migration_v86) ----------
+     Checkbox pills from INAPlatform.VERTICALS. `verticalsSupported` turns
+     true once we know the database has projects.verticals (an edited
+     project row carries the column) or the user picks one — until then an
+     empty selection is not sent at all, so saving keeps working on a
+     database where migration_v86 hasn't run yet (see
+     updateProject()/createProject() in assets/platform.js). */
+  let selectedVerticals = new Set();
+  let verticalsSupported = false;
+  let verticalsTouchedByUser = false;
+  const verticalsBox = document.getElementById('pVerticals');
+  function renderVerticalOptions() {
+    verticalsBox.innerHTML = INAPlatform.VERTICALS.map((v) => `
+      <label class="chk-pill">
+        <input type="checkbox" value="${v.value}" ${selectedVerticals.has(v.value) ? 'checked' : ''}>
+        <span>${v[lang] || v.en}</span>
+      </label>`).join('');
+  }
+  function setVerticals(values) {
+    selectedVerticals = new Set((values || []).filter((v) => INAPlatform.VERTICALS.some((x) => x.value === v)));
+    renderVerticalOptions();
+    renderVerticalTypeHint();
+  }
+  function verticalsPayload() {
+    const arr = Array.from(selectedVerticals);
+    return arr.length || verticalsSupported ? arr : undefined;
+  }
+  verticalsBox.addEventListener('change', (e) => {
+    if (e.target.type !== 'checkbox') return;
+    if (e.target.checked) selectedVerticals.add(e.target.value);
+    else selectedVerticals.delete(e.target.value);
+    verticalsSupported = verticalsSupported || selectedVerticals.size > 0;
+    if (e.isTrusted) verticalsTouchedByUser = true;
+    renderVerticalTypeHint();
+  });
+
+  // "Most relevant types for Mining: [Private LTE/5G network · high] …" —
+  // clicking a suggestion selects that type. Also flags a chosen type that
+  // isn't typical for the selected vertical(s).
+  const verticalTypeHint = document.getElementById('verticalTypeHint');
+  function renderVerticalTypeHint() {
+    const verticals = Array.from(selectedVerticals);
+    if (!verticals.length) { verticalTypeHint.style.display = 'none'; verticalTypeHint.innerHTML = ''; return; }
+    const suggestions = INAPlatform.relevantTypesForVerticals(verticals, 2);
+    const names = INAPlatform.verticalsLabel(verticals);
+    const chips = suggestions.map((t) => {
+      const active = typeSelect.value === t.value;
+      const level = INAPlatform.relevanceLevelLabel(t.level).toLowerCase();
+      return `<button type="button" class="chip-btn" data-type="${t.value}" style="display:inline-block; margin:3px 4px 0 0; padding:3px 9px; border-radius:999px; font-size:12px; cursor:pointer; border:1px solid ${active ? 'var(--amber)' : 'var(--paper-line)'}; background:${active ? 'var(--amber-soft)' : 'transparent'}; color:var(--text);">${INAPlatform.projectTypeLabel(t.value)} · ${level}${t.inferred ? '*' : ''}</button>`;
+    }).join('');
+    let warning = '';
+    if (typeSelect.value && typeSelect.value !== 'other' && !INAPlatform.verticalRelevance(verticals, typeSelect.value)) {
+      warning = `<div style="margin-top:6px; color:var(--amber-deep);">${lang === 'es'
+        ? `El tipo elegido no figura entre los habituales para ${names}. Verificá que sea el correcto.`
+        : `The selected type isn't among the typical ones for ${names}. Check it's the right one.`}</div>`;
+    }
+    verticalTypeHint.innerHTML = `<span style="color:var(--muted);">${lang === 'es'
+      ? `Tipos más relevantes para ${names}:`
+      : `Most relevant types for ${names}:`}</span><br>${chips}
+      <div style="color:var(--muted); font-size:11.5px; margin-top:4px;">${lang === 'es'
+        ? '* sin caso documentado en el relevamiento de INA (inferencia).'
+        : '* no documented case in INA\'s survey (inference).'}</div>${warning}`;
+    verticalTypeHint.style.display = 'block';
+  }
+  verticalTypeHint.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-type]');
+    if (!btn) return;
+    typeSelect.value = btn.getAttribute('data-type');
+    touchedByUser.add('ptype'); // a later PDF re-detection must not override this pick
+    typeSelect.dispatchEvent(new Event('change'));
+  });
+  typeSelect.addEventListener('change', renderVerticalTypeHint);
+  renderVerticalOptions();
+
   // Same idea for the country <select>. Country used to be free text; if
   // the selected value doesn't match any option in the curated Americas
   // list (older data, or a typo predating this select), re-add it as an
@@ -1039,6 +1124,13 @@
     const f = fields || {};
     setIfPresent('pname', f.name);
     setIfPresent('ptype', f.projectType);
+    // Verticals detected in the PDFs — only while the person hasn't
+    // picked any by hand.
+    if (Array.isArray(f.verticals) && f.verticals.length && !verticalsTouchedByUser) {
+      setVerticals(f.verticals);
+      verticalsSupported = true;
+    }
+    renderVerticalTypeHint();
     setIfPresent('pEntityName', f.generatingEntityName);
     setIfPresent('pEntityType', f.generatingEntityType);
     setIfPresent('pdesc', f.description);
@@ -1288,6 +1380,8 @@
     btn.addEventListener('click', () => {
       lang = btn.getAttribute('data-lang');
       renderTypeOptions();
+      renderVerticalOptions();
+      renderVerticalTypeHint();
       renderCountryOptions();
       renderEntityTypeOptions();
       renderDurationUnitOptions();
@@ -1524,6 +1618,8 @@
     const draft = {
       name: document.getElementById('pname').value,
       projectType: typeSelect.value,
+      verticals: Array.from(selectedVerticals),
+      verticalsSupported,
       programId: programSelect.value,
       country: countrySelect.value,
       beneficiaries: document.getElementById('pbeneficiaries').value,
@@ -1561,6 +1657,10 @@
         const draft = JSON.parse(draftRaw);
         if (draft.name) document.getElementById('pname').value = draft.name;
         if (draft.projectType) { typeSelect.value = draft.projectType; renderTechDataStep(); }
+        if (Array.isArray(draft.verticals)) {
+          verticalsSupported = verticalsSupported || !!draft.verticalsSupported;
+          setVerticals(draft.verticals);
+        }
         if (draft.programId) { programSelect.value = draft.programId; updateProgramTemplateBtnVisibility(); }
         if (draft.country) {
           countrySelect.value = draft.country;
@@ -1947,7 +2047,7 @@
       const exchangeRate = document.getElementById('pExchangeRate').value;
       const exchangeRateDate = document.getElementById('pExchangeRateDate').value;
       const complexity = complexitySelect.value;
-      const project = await INAPlatform.createProject({ name, projectType, programId, country, description, beneficiaryCount, generatingEntityName, generatingEntityType, durationValue, durationUnit, priority, technicalCriticality, budgetAmount, budgetAmountUsd, exchangeRate, exchangeRateDate, complexity });
+      const project = await INAPlatform.createProject({ verticals: verticalsPayload(), name, projectType, programId, country, description, beneficiaryCount, generatingEntityName, generatingEntityType, durationValue, durationUnit, priority, technicalCriticality, budgetAmount, budgetAmountUsd, exchangeRate, exchangeRateDate, complexity });
       activeProjectId = project.id;
       history.replaceState(null, '', `new-project.html?id=${project.id}`);
       phases = []; // brand-new project — always starts with zero phases
@@ -2119,6 +2219,9 @@
 
       document.getElementById('pname').value = project.name || '';
       document.getElementById('ptype').value = project.project_type || '';
+      // projects.verticals exists on the row once migration_v86 has run.
+      verticalsSupported = Array.isArray(project.verticals);
+      setVerticals(project.verticals || []);
       // Setting .value programmatically doesn't fire 'change' — without
       // this, Step 2 ("Datos Técnicos") kept showing whatever template
       // matched the dropdown's default/first option (computed at initial
@@ -2225,6 +2328,7 @@
 
     try {
       const payload = {
+        verticals: verticalsPayload(),
         name: document.getElementById('pname').value,
         projectType: document.getElementById('ptype').value,
         programId: document.getElementById('pprogram').value,

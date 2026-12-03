@@ -1043,7 +1043,9 @@
   function renderProject(p) {
     currentProject = p;
     document.getElementById('crumbName').textContent = p.name;
-    document.getElementById('ptypeLabel').textContent = INAPlatform.projectTypeLabel(p.project_type);
+    // Type + vertical(s) (migration_v86): "Red Privada LTE/5G · Minería".
+    document.getElementById('ptypeLabel').textContent = INAPlatform.projectTypeLabel(p.project_type)
+      + ((p.verticals || []).length ? ` · ${INAPlatform.verticalsLabel(p.verticals)}` : '');
     document.getElementById('pname').textContent = p.name;
     const lang = INAPlatform.currentLang();
     const programText = p.programs && p.programs.name ? ` · ${INAPlatform.programDisplayName(p.programs, lang)}` : '';
@@ -2597,7 +2599,8 @@
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(MUTED[0], MUTED[1], MUTED[2]);
-    doc.text(INAPlatform.projectTypeLabel(currentProject.project_type), MARGIN, y);
+    doc.text(INAPlatform.projectTypeLabel(currentProject.project_type)
+      + ((currentProject.verticals || []).length ? ` · ${INAPlatform.verticalsLabel(currentProject.verticals)}` : ''), MARGIN, y);
     y += 10;
     doc.setDrawColor(AMBER[0], AMBER[1], AMBER[2]);
     doc.setLineWidth(1.2);

@@ -215,6 +215,7 @@
     const types = pg.types || [];
     document.getElementById('typeTagsRow').innerHTML = types
       .map((t) => `<span class="type-tag">${INAPlatform.projectTypeLabel(t)}</span>`)
+      .concat((pg.verticals || []).map((v) => `<span class="type-tag" style="border-color:var(--amber); color:var(--amber-deep);">${INAPlatform.verticalLabel(v)}</span>`))
       .join('');
 
     document.getElementById('viewProjectsBtn').href = `dashboard.html?program=${pg.id}`;

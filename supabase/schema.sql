@@ -390,7 +390,16 @@ create table if not exists public.programs (
     'satellite_constellation',
     'early_warning_system',
     'passive_infrastructure',
+    'private_network',
     'other'
+  ]::text[]),
+  -- Verticals this Program targets (mining, oil_gas, agro). Empty = any
+  -- vertical, same convention as types above. See
+  -- supabase/migration_v86_verticals_private_network.sql.
+  verticals text[] not null default '{}' check (verticals <@ array[
+    'mining',
+    'oil_gas',
+    'agro'
   ]::text[]),
   description text,
   -- Optional English description, same fallback convention as name_en
@@ -663,8 +672,19 @@ create table if not exists public.projects (
     'satellite_constellation',
     'early_warning_system',
     'passive_infrastructure',
+    'private_network',
     'other'
   )),
+  -- Second axis, independent of project_type: the vertical(s)/sector(s)
+  -- this digital infrastructure serves (a private LTE network in a mine is
+  -- project_type 'private_network' + vertical 'mining'). Zero, one or
+  -- several; empty = no specific vertical. See
+  -- supabase/migration_v86_verticals_private_network.sql.
+  verticals text[] not null default '{}' check (verticals <@ array[
+    'mining',
+    'oil_gas',
+    'agro'
+  ]::text[]),
   -- A project is always a single type — it's what drives the 9th,
   -- type-specific dimension in the self-assessment questionnaire and the
   -- dashboard's type icon. Multi-component initiatives (e.g. a submarine
@@ -912,6 +932,7 @@ create policy "projects_delete_own_or_admin" on public.projects
 
 create index if not exists projects_user_id_idx on public.projects(user_id);
 create index if not exists projects_program_id_idx on public.projects(program_id);
+create index if not exists projects_verticals_idx on public.projects using gin (verticals);
 
 -- ---------- project_phases ---------- (see migration_v70_project_phases.sql)
 -- Optional breakdown of a project into phases, each with its own scope,

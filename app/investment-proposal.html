@@ -706,6 +706,7 @@
     }
     y += 4;
     attrRow(lang === 'es' ? 'Tipo de proyecto' : 'Project type', INAPlatform.projectTypeLabel(currentProject.project_type));
+    if ((currentProject.verticals || []).length) attrRow('Vertical', INAPlatform.verticalsLabel(currentProject.verticals));
     attrRow(lang === 'es' ? 'País' : 'Country', INAPlatform.countryLabel(currentProject.country));
     attrRow(lang === 'es' ? 'Presupuesto total' : 'Total budget', INAPlatform.formatCurrency(currentProject.budget_amount));
     attrRow(lang === 'es' ? 'Presupuesto total (USD)' : 'Total budget (USD)', INAPlatform.formatCurrencyUSD(currentProject.budget_amount_usd));

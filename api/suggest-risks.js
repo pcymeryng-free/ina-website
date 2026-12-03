@@ -142,6 +142,9 @@ async function logDebugAgentCall({ supabaseUrl, serviceKey, userId, agentKey, pr
   } catch (e) { /* swallow — see api/extract-project-data.js's matching comment */ }
 }
 
+// Vertical context (projects.verticals, migration_v86) — see api/_verticals.js.
+const { verticalContextBlock } = require('./_verticals');
+
 function json(res, status, body) {
   res.status(status).setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
@@ -332,6 +335,7 @@ async function handler(req, res) {
     const perDocBudget = provider === 'groq' ? 6000 : 20000;
     const contentBlocks = [];
     let projectText = `PROJECT NAME: ${project.name}\nPROJECT TYPE: ${project.project_type}\nCOUNTRY: ${project.country}\n\nDESCRIPTION:\n${project.description || ''}`;
+    projectText += verticalContextBlock(project);
     projectText += `\n\nEXISTING RISKS (already registered — do not repeat):\n${
       (existingRisks || []).length ? existingRisks.map((r) => `- ${r.title} (${r.category})`).join('\n') : '(none)'
     }`;

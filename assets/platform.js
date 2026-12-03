@@ -322,8 +322,102 @@ const PROJECT_TYPES = [
   { value: 'satellite_constellation', en: 'Satellite Communications', es: 'Comunicaciones Satelitales' },
   { value: 'early_warning_system', en: 'Early Warning System', es: 'Sistema de Alerta Temprana' },
   { value: 'passive_infrastructure', en: 'Passive Infrastructure (poles, ducts, dark fiber)', es: 'Infraestructura Pasiva (postes, ductos, fibra oscura)' },
+  { value: 'private_network', en: 'Private LTE/5G Network', es: 'Red Privada LTE/5G' },
   { value: 'other', en: 'Other', es: 'Otro' },
 ];
+
+/* ---------- Verticals (projects.verticals / programs.verticals) ----------
+   Every INA project is digital infrastructure. PROJECT_TYPES above says
+   WHAT technology is deployed; a vertical says WHICH SECTOR it serves — a
+   private LTE network in a mine is project_type 'private_network' +
+   vertical 'mining'. A project can serve zero, one or several verticals
+   (empty = general connectivity, no specific vertical). Programs use the
+   same list to declare which verticals they target (empty = any). See
+   supabase/migration_v86_verticals_private_network.sql — the CHECK
+   constraints there must list exactly these values. */
+const VERTICALS = [
+  { value: 'mining', en: 'Mining', es: 'Minería' },
+  { value: 'oil_gas', en: 'Oil & Gas', es: 'Oil & Gas' },
+  { value: 'agro', en: 'Agriculture', es: 'Agro' },
+];
+
+/* Relevance of each project type for each vertical (3 = high, 2 = medium,
+   1 = low; types not listed = not applicable). Source: INA's survey
+   "Infraestructura digital por vertical" (INA_Verticales_Tipos_de_Proyecto.pdf,
+   nov 2026) — `inferred: true` marks ratings with no documented case in
+   that survey (INA's own judgement, to be validated). Used by
+   new-project.html to suggest types once verticals are picked, and passed
+   to the AI agents as context (api/_verticals.js keeps its own copy of
+   this matrix, since api/ can't import this browser file — keep both in
+   sync). */
+const VERTICAL_TYPE_RELEVANCE = {
+  mining: {
+    private_network: { level: 3 },
+    satellite_constellation: { level: 3 },
+    fiber_backbone_last_mile: { level: 2 },
+    ai_datacenter: { level: 2 },
+    passive_infrastructure: { level: 2, inferred: true },
+    fixed_wireless_access: { level: 1, inferred: true },
+    wholesale_neutral_network: { level: 1, inferred: true },
+  },
+  oil_gas: {
+    private_network: { level: 3 },
+    satellite_constellation: { level: 3 },
+    fiber_backbone_last_mile: { level: 3 },
+    ai_datacenter: { level: 2 },
+    passive_infrastructure: { level: 2 },
+    fixed_wireless_access: { level: 1, inferred: true },
+    wholesale_neutral_network: { level: 1, inferred: true },
+    submarine_cable: { level: 1, inferred: true },
+  },
+  agro: {
+    satellite_constellation: { level: 3 },
+    fiber_backbone_last_mile: { level: 3 },
+    fixed_wireless_access: { level: 3, inferred: true },
+    wholesale_neutral_network: { level: 3, inferred: true },
+    private_network: { level: 2 },
+    passive_infrastructure: { level: 2, inferred: true },
+    ai_datacenter: { level: 1, inferred: true },
+  },
+};
+
+const RELEVANCE_LEVEL_LABELS = {
+  3: { en: 'High', es: 'Alta' },
+  2: { en: 'Medium', es: 'Media' },
+  1: { en: 'Low', es: 'Baja' },
+};
+
+/* True when a write failed only because the database doesn't have the
+   verticals column yet (migration_v86 not run) — callers then retry the
+   same write without it, so a deploy that lands before the migration keeps
+   saving projects/programs (just without verticals). */
+function isMissingVerticalsColumn(error) {
+  const text = `${error && error.message} ${error && error.details}`;
+  return !!error && /verticals/.test(text) && (error.code === 'PGRST204' || error.code === '42703' || /column/i.test(text));
+}
+
+/* Highest relevance of `projectType` across the given verticals, or null
+   if it isn't relevant to any of them (or no verticals were given). */
+function verticalRelevance(verticals, projectType) {
+  let best = null;
+  (verticals || []).forEach((v) => {
+    const entry = VERTICAL_TYPE_RELEVANCE[v] && VERTICAL_TYPE_RELEVANCE[v][projectType];
+    if (entry && (!best || entry.level > best.level)) best = entry;
+  });
+  return best;
+}
+
+/* Project types ranked by relevance for the given verticals, most
+   relevant first: [{ value, level, inferred }]. Only types with
+   level >= minLevel are returned. */
+function relevantTypesForVerticals(verticals, minLevel = 1) {
+  return PROJECT_TYPES
+    .map((t) => ({ value: t.value, rel: verticalRelevance(verticals, t.value) }))
+    .filter((t) => t.rel && t.rel.level >= minLevel)
+    // Most relevant first; documented ratings before inferred ones.
+    .sort((a, b) => (b.rel.level - a.rel.level) || (Number(!!a.rel.inferred) - Number(!!b.rel.inferred)))
+    .map((t) => ({ value: t.value, level: t.rel.level, inferred: !!t.rel.inferred }));
+}
 
 /* The 7 project_documents.document_type categories (see
    supabase/migration_v15_document_categories.sql and
@@ -3675,6 +3769,7 @@ const USTDA_PREPARATION_TEMPLATE = {
             { value: 'ai_datacenter', en: 'AI / data center', es: 'Datacenter / IA' },
             { value: 'satellite_constellation', en: 'Satellite communications', es: 'Comunicaciones satelitales' },
             { value: 'passive_infrastructure', en: 'Passive infrastructure (poles/ducts sharing)', es: 'Infraestructura pasiva (compartición de postes/ductos)' },
+            { value: 'private_network', en: 'Private LTE/5G network', es: 'Red privada LTE/5G' },
             { value: 'otro', en: 'Other', es: 'Otro' },
           ],
         },
@@ -4110,6 +4205,7 @@ const TYPE_DIMENSION_KEY = {
   satellite_constellation: 'orbital_spectrum_coordination',
   early_warning_system: 'alert_dissemination_readiness',
   passive_infrastructure: 'shared_access_readiness',
+  private_network: 'private_network_readiness',
   other: 'type_specific_readiness',
 };
 
@@ -4126,6 +4222,7 @@ const TYPE_DIMENSION_LABELS = {
   orbital_spectrum_coordination: { en: 'Orbital & Spectrum Coordination', es: 'Coordinación Orbital y de Espectro' },
   alert_dissemination_readiness: { en: 'Alert Dissemination Readiness', es: 'Preparación de Difusión de Alertas' },
   shared_access_readiness: { en: 'Shared Access & Interoperability Readiness', es: 'Preparación de Acceso Compartido e Interoperabilidad' },
+  private_network_readiness: { en: 'Private Network Spectrum & Operational Integration Readiness', es: 'Preparación de Espectro e Integración Operativa de la Red Privada' },
   type_specific_readiness: { en: 'Project-Specific Technical Readiness', es: 'Preparación Técnica Específica del Proyecto' },
 };
 
@@ -4221,6 +4318,11 @@ const TYPE_DIMENSION_QUESTIONS = {
     { en: 'Access/sharing agreements or a clear regulatory path with the infrastructure owner(s) are in place, under non-discriminatory and technically viable conditions.', es: 'Existen acuerdos de acceso/comparticion o un camino regulatorio claro con el/los propietario/s de la infraestructura, en condiciones no discriminatorias y técnicamente viables.' },
     { en: 'A cost-based tariff or remuneration methodology for using the shared infrastructure is defined or referenced.', es: 'Está definida o referenciada una metodología de tarifa o remuneración basada en costos para el uso de la infraestructura compartida.' },
   ],
+  private_network: [
+    { en: 'The spectrum for the private network is secured or in process (e.g. a SPIBA authorization in the 2.3–2.4 GHz band under ENACOM Res. 1111/2025, or an equivalent regime), with the license holder being the operating company itself.', es: 'El espectro para la red privada está asegurado o en trámite (por ejemplo, una autorización SPIBA en la banda de 2,3–2,4 GHz según la Res. ENACOM 1111/2025, o un régimen equivalente), con la empresa operadora como titular.' },
+    { en: 'Radio coverage and capacity across the operational perimeter (mine, oilfield, plant, port or farm) are designed, including sites, backhaul (fiber/microwave) and satellite backup for isolated areas.', es: 'La cobertura y la capacidad radio en todo el perímetro operativo (mina, yacimiento, planta, puerto o campo) están diseñadas, incluyendo sitios, backhaul (fibra/microondas) y respaldo satelital para zonas aisladas.' },
+    { en: 'Integration with operational systems (SCADA, telemetry/IoT, autonomous fleet, safety systems), edge processing needs, cybersecurity and the operation & maintenance model are defined.', es: 'Están definidos la integración con los sistemas operativos (SCADA, telemetría/IoT, flota autónoma, sistemas de seguridad), las necesidades de procesamiento edge, la ciberseguridad y el modelo de operación y mantenimiento.' },
+  ],
   other: [
     { en: 'Technical specifications and requirements specific to this project type are documented.', es: 'Las especificaciones técnicas y requisitos específicos de este tipo de proyecto están documentados.' },
     { en: 'Specialized permits or certifications required for this project type are identified.', es: 'Se identificaron los permisos o certificaciones especializadas que requiere este tipo de proyecto.' },
@@ -4248,6 +4350,7 @@ const RECOMMENDATION_TIPS = {
   orbital_spectrum_coordination: { en: 'Advance orbital/frequency coordination filings and lock in launch provider terms — both have long regulatory lead times.', es: 'Avanzá las presentaciones de coordinación orbital/frecuencia y cerrá los términos con el proveedor de lanzamiento — ambos tienen plazos regulatorios largos.' },
   alert_dissemination_readiness: { en: 'Lock down the dissemination technology/standard and formalize coordination agreements with hazard-detection sources and mobile operators/broadcasters early — track each one in the project\'s Roadmaps checklist.', es: 'Definí la tecnología/estándar de difusión y formalizá temprano los convenios de coordinación con las fuentes de detección de riesgo y los operadores móviles/radiodifusores — trackealos en el checklist de Hojas de ruta del proyecto.' },
   shared_access_readiness: { en: 'Complete the asset inventory and formalize access/sharing agreements (or the regulatory path to them) with each infrastructure owner before committing to a deployment timeline.', es: 'Completá el inventario de activos y formalizá los acuerdos de acceso/comparticion (o el camino regulatorio hacia ellos) con cada propietario de infraestructura antes de comprometer un cronograma de despliegue.' },
+  private_network_readiness: { en: 'Secure the private-network spectrum authorization in the operating company\'s name, and close the coverage design and the integration plan with the operational systems (SCADA, IoT, fleet) before committing to deployment.', es: 'Asegurá la autorización de espectro de la red privada a nombre de la empresa operadora, y cerrá el diseño de cobertura y el plan de integración con los sistemas operativos (SCADA, IoT, flota) antes de comprometer el despliegue.' },
   type_specific_readiness: { en: 'Document the project-specific technical requirements and specialized permits this project type requires.', es: 'Documentá los requisitos técnicos específicos y los permisos especializados que requiere este tipo de proyecto.' },
 };
 
@@ -4851,6 +4954,9 @@ function statusFilterLabel(value) {
 const INAPlatform = {
   ROLE_TYPES,
   PROJECT_TYPES,
+  VERTICALS,
+  VERTICAL_TYPE_RELEVANCE,
+  RELEVANCE_LEVEL_LABELS,
   COUNTRIES_AMERICAS,
   PROJECT_STATUS_LABELS,
   PROGRAM_ORG_TYPE_LABELS,
@@ -5099,6 +5205,12 @@ const INAPlatform = {
 
   roleTypeLabel(value) { return labelFor(ROLE_TYPES, value, currentLang()); },
   projectTypeLabel(value) { return labelFor(PROJECT_TYPES, value, currentLang()); },
+  verticalLabel(value) { return labelFor(VERTICALS, value, currentLang()); },
+  // "Minería, Agro" — '' for an empty/missing list.
+  verticalsLabel(values) { return (values || []).map((v) => labelFor(VERTICALS, v, currentLang())).join(', '); },
+  relevanceLevelLabel(level) { return RELEVANCE_LEVEL_LABELS[level] ? RELEVANCE_LEVEL_LABELS[level][currentLang()] : ''; },
+  verticalRelevance,
+  relevantTypesForVerticals,
   DOCUMENT_TYPES,
   documentTypeLabel(value) { return labelFor(DOCUMENT_TYPES, value, currentLang()); },
   CONTRACT_TYPES,
@@ -6168,13 +6280,14 @@ const INAPlatform = {
     return error;
   },
 
-  async createProject({ name, projectType, programId, country, description, beneficiaryCount, generatingEntityName, generatingEntityType, durationValue, durationUnit, priority, technicalCriticality, fsuAmount, fsuAmountUsd, fsuScope, fsuPercentage, budgetAmount, budgetAmountUsd, exchangeRate, exchangeRateDate, complexity, otherFinancingPercentage, otherFinancingAmount, otherFinancingNotes, financingRequiredPercentage }) {
+  /* verticals: optional array of VERTICALS values (migration_v86). Only
+     written when non-empty, so creating a project without verticals keeps
+     working on a database where migration_v86 hasn't run yet. */
+  async createProject({ verticals, name, projectType, programId, country, description, beneficiaryCount, generatingEntityName, generatingEntityType, durationValue, durationUnit, priority, technicalCriticality, fsuAmount, fsuAmountUsd, fsuScope, fsuPercentage, budgetAmount, budgetAmountUsd, exchangeRate, exchangeRateDate, complexity, otherFinancingPercentage, otherFinancingAmount, otherFinancingNotes, financingRequiredPercentage }) {
     const session = await this.getSession();
     if (!session) throw new Error('Not signed in.');
     await this.assertProjectNameAvailable(name);
-    const { data, error } = await supabaseClient
-      .from('projects')
-      .insert({
+    const row = {
         user_id: session.user.id,
         name,
         project_type: projectType,
@@ -6222,9 +6335,17 @@ const INAPlatform = {
         // about HOW that % gets covered (FSU/Programs/other source) is
         // decided afterward on app/project-financing.html.
         financing_required_percentage: financingRequiredPercentage === '' || financingRequiredPercentage == null ? null : Number(financingRequiredPercentage),
-      })
+      };
+    if (Array.isArray(verticals) && verticals.length) row.verticals = verticals;
+    let { data, error } = await supabaseClient
+      .from('projects')
+      .insert(row)
       .select()
       .single();
+    if (error && row.verticals && isMissingVerticalsColumn(error)) {
+      delete row.verticals;
+      ({ data, error } = await supabaseClient.from('projects').insert(row).select().single());
+    }
     if (error) throw this.friendlyProjectNameError(error, name);
     this.logActivity({ eventType: 'create', entityType: 'project', entityId: data.id, entityLabel: data.name });
     return data;
@@ -6241,11 +6362,11 @@ const INAPlatform = {
      the project is viewed in English instead of silently showing stale
      text next to a just-edited Spanish original. See
      migration_v72_bilingual_free_text.sql. */
-  async updateProject(id, { name, projectType, programId, country, description, beneficiaryCount, generatingEntityName, generatingEntityType, durationValue, durationUnit, priority, technicalCriticality, fsuAmount, fsuAmountUsd, fsuScope, fsuPercentage, budgetAmount, budgetAmountUsd, exchangeRate, exchangeRateDate, complexity, otherFinancingPercentage, otherFinancingAmount, otherFinancingNotes, financingRequiredPercentage }) {
+  /* verticals: written only when passed (undefined = leave as is) — see
+     createProject() above for why. */
+  async updateProject(id, { verticals, name, projectType, programId, country, description, beneficiaryCount, generatingEntityName, generatingEntityType, durationValue, durationUnit, priority, technicalCriticality, fsuAmount, fsuAmountUsd, fsuScope, fsuPercentage, budgetAmount, budgetAmountUsd, exchangeRate, exchangeRateDate, complexity, otherFinancingPercentage, otherFinancingAmount, otherFinancingNotes, financingRequiredPercentage }) {
     await this.assertProjectNameAvailable(name, id);
-    const { data, error } = await supabaseClient
-      .from('projects')
-      .update({
+    const row = {
         name,
         project_type: projectType,
         program_id: programId || null,
@@ -6277,10 +6398,18 @@ const INAPlatform = {
         status: 'submitted',
         readiness_stage: null,
         updated_at: new Date().toISOString(),
-      })
+      };
+    if (Array.isArray(verticals)) row.verticals = verticals;
+    let { data, error } = await supabaseClient
+      .from('projects')
+      .update(row)
       .eq('id', id)
       .select()
       .single();
+    if (error && row.verticals && isMissingVerticalsColumn(error)) {
+      delete row.verticals;
+      ({ data, error } = await supabaseClient.from('projects').update(row).eq('id', id).select().single());
+    }
     if (error) throw this.friendlyProjectNameError(error, name);
     this.logActivity({ eventType: 'update', entityType: 'project', entityId: id, entityLabel: data.name });
     return data;
@@ -6551,12 +6680,12 @@ const INAPlatform = {
      supabase/migration_v19_program_permissions.sql); a standard user's
      insert is rejected at the database level even if the UI hiding the
      "Create Program" button were somehow bypassed. */
-  async createProgram({ name, nameEn, organization, organizationEn, organizationType, financingEntity, financingEntityEn, types, description, descriptionEn, templateKey, fundingStage, programRole }) {
+  async createProgram({ verticals, name, nameEn, organization, organizationEn, organizationType, financingEntity, financingEntityEn, types, description, descriptionEn, templateKey, fundingStage, programRole }) {
     const session = await this.getSession();
     if (!session) throw new Error('Not signed in.');
-    const { data, error } = await supabaseClient
-      .from('programs')
-      .insert({
+    // verticals (migration_v86): only written when non-empty — same
+    // reasoning as createProject().
+    const row = {
         user_id: session.user.id,
         name,
         // Optional — see programDisplayName() above and
@@ -6585,9 +6714,13 @@ const INAPlatform = {
         // itself a funding source (e.g. Atlántico-Pacífico) — see
         // PROGRAM_ROLE_LABELS above and migration_v43_program_role.sql.
         program_role: programRole === 'umbrella' ? 'umbrella' : 'financing',
-      })
-      .select()
-      .single();
+      };
+    if (Array.isArray(verticals) && verticals.length) row.verticals = verticals;
+    let { data, error } = await supabaseClient.from('programs').insert(row).select().single();
+    if (error && row.verticals && isMissingVerticalsColumn(error)) {
+      delete row.verticals;
+      ({ data, error } = await supabaseClient.from('programs').insert(row).select().single());
+    }
     if (error) throw error;
     this.logActivity({ eventType: 'create', entityType: 'program', entityId: data.id, entityLabel: data.name });
     return data;
@@ -6600,10 +6733,8 @@ const INAPlatform = {
      'financing' (funds the project's implementation — FSU, BID, etc.,
      default) — see PROGRAM_FUNDING_STAGE_LABELS below and
      supabase/migration_v21_program_funding_stage_and_applications.sql. */
-  async updateProgram(id, { name, nameEn, organization, organizationEn, organizationType, financingEntity, financingEntityEn, types, description, descriptionEn, templateKey, fundingStage, programRole }) {
-    const { data, error } = await supabaseClient
-      .from('programs')
-      .update({
+  async updateProgram(id, { verticals, name, nameEn, organization, organizationEn, organizationType, financingEntity, financingEntityEn, types, description, descriptionEn, templateKey, fundingStage, programRole }) {
+    const row = {
         name,
         name_en: nameEn || null,
         organization,
@@ -6618,10 +6749,14 @@ const INAPlatform = {
         funding_stage: fundingStage === 'preparation' ? 'preparation' : 'financing',
         program_role: programRole === 'umbrella' ? 'umbrella' : 'financing',
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .select()
-      .single();
+      };
+    // verticals: only when passed (undefined = leave as is).
+    if (Array.isArray(verticals)) row.verticals = verticals;
+    let { data, error } = await supabaseClient.from('programs').update(row).eq('id', id).select().single();
+    if (error && row.verticals && isMissingVerticalsColumn(error)) {
+      delete row.verticals;
+      ({ data, error } = await supabaseClient.from('programs').update(row).eq('id', id).select().single());
+    }
     if (error) throw error;
     this.logActivity({ eventType: 'update', entityType: 'program', entityId: id, entityLabel: data.name });
     return data;

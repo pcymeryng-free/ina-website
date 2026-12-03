@@ -185,6 +185,11 @@
         <div class="chk-group" id="programTypesOptions"></div>
         <p style="font-size:12px; color:var(--muted); margin-top:8px;"><span id="programTypesHelp" data-i18n="prog.f.types.help">Select every infrastructure type this program is expected to cover — a Program can span several, unlike an individual project.</span></p>
       </div>
+      <div class="field" style="margin-top:18px;">
+        <label><span data-i18n="prog.f.verticals">Target vertical(s)</span></label>
+        <div class="chk-group" id="programVerticalsOptions"></div>
+        <p style="font-size:12px; color:var(--muted); margin-top:8px;"><span data-i18n="prog.f.verticals.help">Sectors this program is aimed at (e.g. a rural-connectivity loan for agro). Leave empty if it applies to any sector — the AI financing recommendation uses this to match projects.</span></p>
+      </div>
       <div class="field" style="margin-top:18px;" id="templateField">
         <label for="pgTemplate"><span data-i18n="prog.f.template">Program template (optional)</span></label>
         <select id="pgTemplate"></select>
@@ -478,6 +483,26 @@
     }).join('');
   }
   renderProgramTypeOptions();
+
+  /* Target verticals (migration_v86) — same pills as the types above.
+     Empty = any vertical. `verticalsSupported` is true once the edited
+     program row carries the column (or something is checked), so an empty
+     list isn't sent to a database that doesn't have it yet. */
+  let verticalsChecked = new Set();
+  let verticalsSupported = false;
+  function renderProgramVerticalOptions() {
+    document.getElementById('programVerticalsOptions').innerHTML = INAPlatform.VERTICALS.map((v) => `
+      <label class="chk-pill">
+        <input type="checkbox" value="${v.value}" ${verticalsChecked.has(v.value) ? 'checked' : ''}>
+        <span>${v[lang] || v.en}</span>
+      </label>`).join('');
+  }
+  renderProgramVerticalOptions();
+  document.getElementById('programVerticalsOptions').addEventListener('change', (e) => {
+    if (e.target.type !== 'checkbox') return;
+    if (e.target.checked) verticalsChecked.add(e.target.value);
+    else verticalsChecked.delete(e.target.value);
+  });
   document.getElementById('programTypesOptions').addEventListener('change', (e) => {
     if (e.target.type !== 'checkbox') return;
     if (e.target.checked) typesChecked.add(e.target.value);
@@ -642,6 +667,7 @@
       renderFundingStageOptions(selectedFundingStage);
       renderProgramRoleOptions(lockedRole || (new FormData(form)).get('programRole'));
       renderProgramTypeOptions();
+      renderProgramVerticalOptions();
       renderProgramTemplateOptions();
       renderExistingPgDocs();
     });
@@ -739,6 +765,9 @@
       renderFundingStageOptions(program.funding_stage || 'financing');
       typesChecked = new Set(program.types || []);
       renderProgramTypeOptions();
+      verticalsSupported = Array.isArray(program.verticals);
+      verticalsChecked = new Set(program.verticals || []);
+      renderProgramVerticalOptions();
       renderProgramTemplateOptions(editedIsUmbrella ? '' : (program.template_key || ''));
 
       try {
@@ -776,6 +805,8 @@
       fundingStage: (new FormData(form)).get('fundingStage') || 'financing',
       programRole: (new FormData(form)).get('programRole') || 'financing',
       types: Array.from(typesChecked),
+      // undefined = don't touch the column (see verticalsSupported above).
+      verticals: verticalsChecked.size || verticalsSupported ? Array.from(verticalsChecked) : undefined,
       description: document.getElementById('pgDesc').value,
       descriptionEn: document.getElementById('pgDescEn').value,
       templateKey: document.getElementById('pgTemplate').value,

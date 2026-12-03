@@ -55,6 +55,9 @@ const MAX_RECOMMENDED = 6;
 // rather than the 2000 default that caused that earlier bug.
 const MODEL_MAX_TOKENS = 6000;
 
+// Vertical context (projects.verticals, migration_v86) — see api/_verticals.js.
+const { verticalContextBlock, projectVerticals } = require('./_verticals');
+
 function json(res, status, body) {
   res.status(status).setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
@@ -137,6 +140,8 @@ function buildProgramsCatalog(programs) {
     financing_entity: p.financing_entity || null,
     funding_stage: p.funding_stage, // 'preparation' | 'financing'
     types: p.types || [],
+    // [] = any vertical (migration_v86) — undefined before that migration.
+    verticals: p.verticals || [],
     description_excerpt: (p.description || '').slice(0, MAX_DESC_CHARS_PER_PROGRAM),
   }));
 }
@@ -196,6 +201,10 @@ function computeFinancingCoverage(project, projectPrograms) {
 function buildProjectProfile(project, coverage, appliedProgramsDetail) {
   return {
     project_type: project.project_type,
+    // Sector(s) this digital infrastructure serves (migration_v86) plus
+    // INA's per-vertical context — see api/_verticals.js.
+    verticals: projectVerticals(project),
+    vertical_context: verticalContextBlock(project).trim() || null,
     country: project.country,
     description_excerpt: (project.description || '').slice(0, 800),
     budget_amount_ars: project.budget_amount,
@@ -301,6 +310,8 @@ The project profile includes fsu_coverage_percent, other_financing_coverage_perc
 
 Rules:
 - Only recommend Programs whose "types" array includes the project's project_type, OR whose types array is empty (generic/type-agnostic Programs).
+- Verticals: a Program's "verticals" array lists the sectors it targets (mining, oil_gas, agro); empty means any sector. Prefer Programs whose verticals include one of the project's verticals or are empty; a Program whose verticals are ALL different from the project's is a poor fit. Use the project's vertical_context (when present) to judge the sponsor and sector fit.
+- If the project_type is "private_network", do NOT recommend FSU-linked Programs: a private network inside an operating company's perimeter is not eligible for the Universal Service Fund.
 - The platform enforces at most ONE FSU-linked financing-stage Program per project (any Program whose financing_entity contains "ENACOM-FSU", "FSU", or is itself an FSU-adjacent instrument like TASU/FATIC/CIP/Emergencias/Red Mayorista Neutral) — if fsu_coverage_percent > 0 or financing_already_applied already contains an FSU-linked Program, do NOT recommend any other FSU-linked Program at all; otherwise, if you do recommend one, recommend only the single best-fitting one.
 - A Program already in financing_already_applied can still be recommended (e.g. to confirm it's a good fit, or to recommend adding a complementary one alongside it) — the caller will mark it as "already applied" for display. Use its already-loaded financing_percentage/financing_amount (if any) to judge whether topping it up or replacing it makes sense, rather than recommending a duplicate-purpose instrument.
 - Recommend at most ${MAX_RECOMMENDED} Programs, ordered by fit_score descending (0-100, how well each one fits THIS specific project — consider type eligibility, budget size, country, stage of maturity, remaining_financing_gap_percent, and whether the instrument's purpose — preparation vs. implementation financing vs. risk mitigation — matches where this project actually is right now).
@@ -484,7 +495,7 @@ async function handler(req, res) {
     // excludes umbrella Iniciativas (see programs.program_role in
     // schema.sql), which are never a funding source themselves.
     const programs = await supabaseRest(
-      `/programs?program_role=eq.financing&select=id,name,name_en,financing_entity,funding_stage,types,description`,
+      `/programs?program_role=eq.financing&select=*`,
       { serviceKey: SUPABASE_SERVICE_ROLE_KEY, supabaseUrl: SUPABASE_URL }
     );
     const programsById = new Map((programs || []).map((p) => [p.id, p]));

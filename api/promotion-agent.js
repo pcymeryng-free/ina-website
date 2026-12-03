@@ -48,6 +48,9 @@ const STAGE_ORDER = ['Concept Stage', 'Early Structuring', 'Advanced Structuring
 // Mirrors assets/platform.js's MANDATORY_DOCUMENT_TYPES.
 const MANDATORY_DOCUMENT_TYPES = ['technical', 'financial'];
 
+// Vertical context (projects.verticals, migration_v86) — see api/_verticals.js.
+const { projectVerticals } = require('./_verticals');
+
 function json(res, status, body) {
   res.status(status).setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
@@ -383,6 +386,7 @@ async function handler(req, res) {
 
     const projectSummary = {
       project_type: project.project_type,
+      verticals: projectVerticals(project),
       readiness_stage: fromStage,
       target_stage: toStage,
       budget_amount: project.budget_amount,

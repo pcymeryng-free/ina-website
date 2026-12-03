@@ -119,6 +119,9 @@ async function logDebugAgentCall({ supabaseUrl, serviceKey, userId, agentKey, pr
   } catch (e) { /* swallow — see api/extract-project-data.js's matching comment */ }
 }
 
+// Vertical context (projects.verticals, migration_v86) — see api/_verticals.js.
+const { verticalContextBlock } = require('./_verticals');
+
 function json(res, status, body) {
   res.status(status).setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
@@ -208,6 +211,7 @@ async function downloadStorageFile(storagePath, { supabaseUrl, serviceKey }) {
    documents here are optional supporting color, not the primary input. */
 function buildContextText(project, { programs, fsu, risks, roadmaps, analysis }) {
   let text = `PROJECT NAME: ${project.name}\nPROJECT TYPE: ${project.project_type}\nCOUNTRY: ${project.country}\n\nDESCRIPTION:\n${project.description}`;
+  text += verticalContextBlock(project);
 
   if (project.beneficiary_count != null) text += `\n\nBENEFICIARY COUNT: ${project.beneficiary_count}`;
   if (project.budget_amount_usd != null) text += `\nTOTAL BUDGET (USD): ${project.budget_amount_usd}`;

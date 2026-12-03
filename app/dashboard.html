@@ -133,6 +133,10 @@
           <label for="fType"><span data-i18n="dash.filter.type">Project type</span></label>
           <select id="fType"></select>
         </div>
+        <div class="ffield">
+          <label for="fVertical"><span data-i18n="dash.filter.vertical">Vertical</span></label>
+          <select id="fVertical"></select>
+        </div>
         <!-- Label says "Program / Initiative" — see the populateFilterOptions()
              comment below — because this single dropdown mixes both a
              project's Initiative (program_id, umbrella-role) and every
@@ -249,11 +253,12 @@
     btn.addEventListener('click', () => {
       document.documentElement.setAttribute('lang', btn.getAttribute('data-lang'));
       if (!allProjects.length) return; // nothing rendered yet to refresh
-      const savedFilters = { status: fStatus.value, type: fType.value, program: fProgram.value };
+      const savedFilters = { status: fStatus.value, type: fType.value, vertical: fVertical.value, program: fProgram.value };
       renderStats();
       populateFilterOptions();
       fStatus.value = savedFilters.status;
       fType.value = savedFilters.type;
+      fVertical.value = savedFilters.vertical;
       fProgram.value = savedFilters.program;
       renderList();
     });
@@ -315,6 +320,12 @@
   const fStatus = document.getElementById('fStatus');
   const fType = document.getElementById('fType');
   const fProgram = document.getElementById('fProgram');
+  const fVertical = document.getElementById('fVertical');
+  // " (Minería, Agro)" after the type label — '' for a project without
+  // verticals (migration_v86).
+  function verticalsSuffix(p) {
+    return p && Array.isArray(p.verticals) && p.verticals.length ? ` (${INAPlatform.verticalsLabel(p.verticals)})` : '';
+  }
   const fFrom = document.getElementById('fFrom');
   const fTo = document.getElementById('fTo');
   const fMinBeneficiaries = document.getElementById('fMinBeneficiaries');
@@ -338,6 +349,9 @@
     ai_datacenter: '<rect x="4" y="4" width="16" height="6" rx="1"/><rect x="4" y="14" width="16" height="6" rx="1"/><circle cx="7.5" cy="7" r=".6" fill="currentColor" stroke="none"/><circle cx="7.5" cy="17" r=".6" fill="currentColor" stroke="none"/>',
     satellite_constellation: '<rect x="9" y="9" width="6" height="6" rx="1" transform="rotate(20 12 12)"/><path d="M4 6l2 2M20 6l-2 2M4 18l2-2M20 18l-2-2"/>',
     early_warning_system: '<path d="M12 4 21 19 3 19Z"/><path d="M12 10v4"/><circle cx="12" cy="16.3" r=".6" fill="currentColor" stroke="none"/>',
+    // Antenna inside a dashed perimeter — a network confined to the
+    // operator's own site (mine, oilfield, plant).
+    private_network: '<rect x="2.5" y="2.5" width="19" height="19" rx="3" stroke-dasharray="2 2.2"/><path d="M12 10v8M9 18h6"/><path d="M8.6 6.2a4.6 4.6 0 0 0 0 6.2M15.4 6.2a4.6 4.6 0 0 1 0 6.2"/><circle cx="12" cy="9.3" r="1.1" fill="currentColor" stroke="none"/>',
     other: '<path d="M4 7h6l2 2h8v10H4z"/>',
   };
   function typeIcon(type) {
@@ -489,6 +503,18 @@
       fType.appendChild(opt);
     });
 
+    fVertical.innerHTML = '';
+    const optAllVertical = document.createElement('option');
+    optAllVertical.value = '';
+    optAllVertical.textContent = allLabel;
+    fVertical.appendChild(optAllVertical);
+    INAPlatform.VERTICALS.forEach((v) => {
+      const opt = document.createElement('option');
+      opt.value = v.value;
+      opt.textContent = v[lang()] || v.en;
+      fVertical.appendChild(opt);
+    });
+
     fProgram.innerHTML = '';
     const optAllProgram = document.createElement('option');
     optAllProgram.value = '';
@@ -525,6 +551,7 @@
   function applyFilters(list) {
     const status = fStatus.value;
     const type = fType.value;
+    const vertical = fVertical.value;
     const program = fProgram.value;
     const from = fFrom.value ? new Date(fFrom.value + 'T00:00:00') : null;
     const to = fTo.value ? new Date(fTo.value + 'T23:59:59') : null;
@@ -536,6 +563,7 @@
     return list.filter((p) => {
       if (status && INAPlatform.effectiveStatusValue(p) !== status) return false;
       if (type && p.project_type !== type) return false;
+      if (vertical && !(p.verticals || []).includes(vertical)) return false;
       if (program) {
         const isUmbrella = p.program_id === program;
         const hasApplied = (programAppsByProject.get(p.id) || []).some((row) => row.program_id === program);
@@ -564,6 +592,7 @@
     const parts = [];
     if (fStatus.value) parts.push(`${l === 'es' ? 'Estado' : 'Status'}: ${fStatus.options[fStatus.selectedIndex].textContent}`);
     if (fType.value) parts.push(`${l === 'es' ? 'Tipo' : 'Type'}: ${fType.options[fType.selectedIndex].textContent}`);
+    if (fVertical.value) parts.push(`Vertical: ${fVertical.options[fVertical.selectedIndex].textContent}`);
     if (fProgram.value) parts.push(`${l === 'es' ? 'Programa/Iniciativa' : 'Program/Initiative'}: ${fProgram.options[fProgram.selectedIndex].textContent}`);
     if (fFrom.value) parts.push(`${l === 'es' ? 'Desde' : 'From'}: ${fFrom.value}`);
     if (fTo.value) parts.push(`${l === 'es' ? 'Hasta' : 'To'}: ${fTo.value}`);
@@ -598,7 +627,7 @@
 
       return `<tr>
         <td>${escapeHtml(p.name)}</td>
-        <td>${escapeHtml(INAPlatform.projectTypeLabel(p.project_type))}</td>
+        <td>${escapeHtml(INAPlatform.projectTypeLabel(p.project_type) + verticalsSuffix(p))}</td>
         <td>${escapeHtml(INAPlatform.countryLabel(p.country))}</td>
         <td>${escapeHtml(INAPlatform.effectiveStatusLabel(p))}</td>
         <td>${escapeHtml(programs)}</td>
@@ -823,7 +852,7 @@
       ? ` · ${project.beneficiary_count.toLocaleString(l === 'es' ? 'es-AR' : 'en-US')} ${l === 'es' ? 'beneficiarios' : 'beneficiaries'}`
       : '';
     const programText = project.programs && project.programs.name ? ` · ${INAPlatform.programDisplayName(project.programs, l)}` : '';
-    const metaLine = `${INAPlatform.projectTypeLabel(project.project_type)} · ${INAPlatform.countryLabel(project.country)}${beneficiariesText}${programText}`;
+    const metaLine = `${INAPlatform.projectTypeLabel(project.project_type)}${verticalsSuffix(project)} · ${INAPlatform.countryLabel(project.country)}${beneficiariesText}${programText}`;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.setTextColor(MUTED[0], MUTED[1], MUTED[2]);
@@ -1243,7 +1272,7 @@
         <span class="ptype-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">${typeIcon(p.project_type)}</svg></span>
         <span class="maintext">
           <div class="pname">${p.name}</div>
-          <div class="pmeta">${INAPlatform.projectTypeLabel(p.project_type)} · ${INAPlatform.countryLabel(p.country)}${beneficiariesText}${programText}</div>
+          <div class="pmeta">${INAPlatform.projectTypeLabel(p.project_type)}${verticalsSuffix(p)} · ${INAPlatform.countryLabel(p.country)}${beneficiariesText}${programText}</div>
           ${scoreBadgesHtml(p)}
           ${financingRecoBadgeHtml(p)}
           ${attrTagsHtml(p)}
@@ -1311,7 +1340,7 @@
           <span class="status-pill ${statusClass}">${statusLabel}</span>
         </div>
         <div class="pname">${p.name}</div>
-        <div class="pmeta">${INAPlatform.projectTypeLabel(p.project_type)} · ${INAPlatform.countryLabel(p.country)}${beneficiariesText}${programText}</div>
+        <div class="pmeta">${INAPlatform.projectTypeLabel(p.project_type)}${verticalsSuffix(p)} · ${INAPlatform.countryLabel(p.country)}${beneficiariesText}${programText}</div>
         ${scoreBadgesHtml(p)}
         ${financingRecoBadgeHtml(p)}
         ${attrTagsHtml(p)}
@@ -1381,7 +1410,7 @@
     }
   }
 
-  [fStatus, fType, fProgram, fFrom, fTo, fMinBeneficiaries].forEach((el) => el.addEventListener('change', renderList));
+  [fStatus, fType, fVertical, fProgram, fFrom, fTo, fMinBeneficiaries].forEach((el) => el.addEventListener('change', renderList));
   fSearch.addEventListener('input', renderList);
 
   document.querySelectorAll('.view-toggle-btn').forEach((btn) => {
@@ -1397,6 +1426,7 @@
   function clearFilters() {
     fStatus.value = '';
     fType.value = '';
+    fVertical.value = '';
     fProgram.value = '';
     fMinBeneficiaries.value = '';
     fFrom.value = '';

@@ -5590,3 +5590,44 @@ still running). Adding more PDFs re-reads all of them without overwriting
 fields the person changed; changing the type before creating the project
 re-runs only the template detection. `MAX_FIELDS_PER_REQUEST` raised to 120
 (the submarine-cable template's last 2 of 62 fields were being dropped).
+
+## Verticals + "Red privada LTE/5G" project type (Pablo, dec 2026) — migration_v86
+
+Every INA project is digital infrastructure. Besides the **project type**
+(what technology is deployed), a project now has optional **verticals** —
+the sector(s) it serves: `mining`, `oil_gas`, `agro`. A private LTE network in
+a mine is type `private_network` + vertical `mining`. Source: INA's survey
+"Infraestructura digital por vertical" (`INA_Verticales_Tipos_de_Proyecto.pdf`).
+
+- **Requires a manual migration**: run
+  `supabase/migration_v86_verticals_private_network.sql` in the Supabase SQL
+  editor. It adds `projects.verticals` and `programs.verticals` (`text[]`,
+  default `{}` — empty = no specific vertical / any vertical for a Program)
+  and widens the `project_type` / `programs.types` CHECKs with
+  `private_network`. `schema.sql` matches. Until it runs, saving keeps
+  working without verticals (writes retry without the column), but the new
+  `private_network` type is rejected by the database.
+- **New type `private_network`** — private LTE/5G inside an operator's own
+  perimeter (mine, oilfield, plant, port), e.g. SPIBA (ENACOM Res.
+  1111/2025, 2.3–2.4 GHz). Own 9th self-assessment dimension
+  (`private_network_readiness`: spectrum authorization in the operator's
+  name, perimeter coverage design, integration with SCADA/IoT/fleet) and
+  dashboard icon. Not FSU-eligible.
+- **Relevance matrix** — `VERTICALS` / `VERTICAL_TYPE_RELEVANCE` in
+  `assets/platform.js` (the survey's matrix; `inferred: true` = no documented
+  case). `api/_verticals.js` keeps a server-side copy plus per-vertical notes
+  — **keep both in sync** when the matrix or the vertical list changes (and
+  the CHECKs in a new migration).
+- **UI** — `new-project.html`: vertical pills above the type, with the most
+  relevant types for the chosen vertical(s) as clickable suggestions and a
+  warning when the chosen type isn't typical for them; the PDF extraction
+  agent detects verticals too. `new-program.html`: target verticals.
+  Vertical filter on `dashboard.html` and `financing-programs.html`;
+  verticals shown next to the type on project lists, `project.html`, the
+  project PDF and the investment proposal.
+- **AI agents** — `analyze-project`, `suggest-risks`, `generate-proposal`,
+  `recommend-financing` and `promotion-agent` receive the verticals and the
+  sector context (`verticalContextBlock()`); `recommend-financing` also
+  matches Programs by vertical and never recommends FSU-linked Programs for a
+  `private_network`. The assistant can filter projects/Programs by vertical
+  and counts projects by vertical.

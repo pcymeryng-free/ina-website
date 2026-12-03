@@ -229,8 +229,10 @@ async function downloadStorageFile(storagePath, { supabaseUrl, serviceKey }) {
 const PROJECT_TYPE_VALUES = [
   'submarine_cable', 'fiber_backbone_last_mile', 'fixed_wireless_access',
   'wholesale_neutral_network', 'ai_datacenter', 'satellite_constellation',
-  'early_warning_system', 'passive_infrastructure', 'other',
+  'early_warning_system', 'passive_infrastructure', 'private_network', 'other',
 ];
+// assets/platform.js's VERTICALS — projects.verticals (migration_v86).
+const VERTICAL_VALUES = ['mining', 'oil_gas', 'agro'];
 const ENTITY_TYPE_VALUES = [
   'regulator', 'national_gov', 'provincial_gov', 'municipal_gov',
   'isp', 'manufacturer', 'integrator', 'other',
@@ -249,6 +251,7 @@ const DURATION_UNIT_VALUES = ['days', 'months'];
 const FIELDS = [
   { key: 'name', label: 'Project name', type: 'text' },
   { key: 'projectType', label: 'Project type', type: 'select', options: PROJECT_TYPE_VALUES.map((v) => ({ value: v })) },
+  { key: 'verticals', label: 'Industry vertical(s) the digital infrastructure is built for: mining (mines, mining camps/corridors, critical minerals), oil_gas (oilfields, wells, pipelines, gas plants), agro (farms, agricultural producers, rural agribusiness). Only when the documents say so; general connectivity for households/communities has no vertical', type: 'multiselect', options: VERTICAL_VALUES.map((v) => ({ value: v })) },
   { key: 'generatingEntityName', label: 'Name of the entity/organization behind the project', type: 'text' },
   { key: 'generatingEntityType', label: 'Type of that entity', type: 'select', options: ENTITY_TYPE_VALUES.map((v) => ({ value: v })) },
   { key: 'description', label: 'Project description', type: 'textarea' },
@@ -286,7 +289,7 @@ const CATEGORY_LABELS = {
 function buildFieldsSpec() {
   return FIELDS.map((f) => {
     const spec = { key: f.key, label: f.label, type: f.type };
-    if (f.type === 'select') spec.allowed_values = f.options.map((o) => o.value);
+    if (f.type === 'select' || f.type === 'multiselect') spec.allowed_values = f.options.map((o) => o.value);
     return spec;
   });
 }
@@ -363,6 +366,8 @@ Be THOROUGH for every field, not just the obvious ones: read the ENTIRE text of 
 
 For EACH field in the list, look for a clearly stated or directly inferable value in the documents. If you find one:
 - For a "select" field, respond with EXACTLY one of that field's allowed_values — never invent a value outside that list. If nothing in the documents clearly matches one of the allowed values, respond null rather than guessing the closest one.
+- For a "multiselect" field, respond with a JSON array of one or more of that field's allowed_values (e.g. ["mining", "oil_gas"]), or null when none clearly applies.
+- "private_network" (projectType) is a private LTE/5G network deployed inside a company's own operational perimeter (mine, oilfield, plant, port, farm) — e.g. under Argentina's SPIBA regime (ENACOM Res. 1111/2025). Prefer it over fixed_wireless_access when the network serves the operator's own operations rather than retail subscribers.
 - For a "text" field that is actually a plain number (duration, budget, exchange rate, percentage, beneficiary count), respond with just the number, no currency symbols, no thousands separators, no unit text. If the source states a RANGE instead of one figure (e.g. "90-120 days"), report the midpoint (105) rather than leaving it null — same rule used for budget ranges below.
 - Budget figures (budgetAmount in ARS, budgetAmountUsd in USD) are often stated in a dedicated budget table, financial annex, or "presupuesto"/"costos" section. If no single total is stated but the budget is broken down by line item and/or by phase, ADD UP every line item/phase figure you find in that currency and report that sum as the total — do this independently for ARS and for USD (a document might state one currency's total directly while only breaking the other down by phase, or vice versa). Report this same computed total in budgetAmount/budgetAmountUsd regardless of whether you also report the individual phases in the "phases" array below — the two are meant to agree.
 - Any monetary figure — budgetAmount/budgetAmountUsd at the top level AND each phase's own budgetAmount/budgetAmountUsd below — MUST end up as a single plain number, so resolve these two extremely common formats BEFORE reporting them, never leaving a figure null just because it wasn't already a bare number: (1) a RANGE ("USD 200-350M", "between USD 0.75M and 1.0M", "USD 500M-1.5B+") — take the midpoint of the low and high ends (for an open-ended "X+", treat X itself as both ends); (2) an ABBREVIATED/scaled figure ("USD 200M", "USD 1.5B", "ARS 50MM", "$3.2 mil millones", "US$1.2bn") — expand K/thousand/mil to ×1,000, M/MM/million/millón(es) to ×1,000,000, and B/billion/bn/mil millones to ×1,000,000,000 before writing the final number. Combine both rules when a figure is a scaled range (e.g. "USD 200-350M" → midpoint 275, then ×1,000,000 → 275000000). Only report null when truly no figure (not even a range) is stated anywhere for that budget.
@@ -379,13 +384,19 @@ A phase needs at least a name to be worth reporting — leave any of the other f
 Fields to fill (JSON):
 ${JSON.stringify(fieldsSpec)}
 
-Respond with ONLY a single valid JSON object — no markdown code fences, no commentary. It must have every field's "key" above as a top-level key, each mapped to either a value (string) or null (include every field key exactly once), PLUS one more top-level key, "phases", mapped to an array of phase objects in the shape described above (use an empty array [] if the documents don't clearly describe distinct phases).`;
+Respond with ONLY a single valid JSON object — no markdown code fences, no commentary. It must have every field's "key" above as a top-level key, each mapped to either a value (a string — or an array of strings for a "multiselect" field) or null (include every field key exactly once), PLUS one more top-level key, "phases", mapped to an array of phase objects in the shape described above (use an empty array [] if the documents don't clearly describe distinct phases).`;
 }
 
 function normalizeExtractedValue(field, raw) {
   if (raw === null || raw === undefined) return null;
   let value = String(raw).trim();
   if (!value || value.toLowerCase() === 'null' || value.toLowerCase() === 'n/a') return null;
+  if (field.type === 'multiselect') {
+    const allowed = (field.options || []).map((o) => o.value);
+    const items = Array.isArray(raw) ? raw : String(raw).split(',');
+    const picked = [...new Set(items.map((x) => String(x).trim()).filter((x) => allowed.includes(x)))];
+    return picked.length ? picked : null;
+  }
   if (field.type === 'select') {
     const allowed = (field.options || []).map((o) => o.value);
     return allowed.includes(value) ? value : null;
@@ -548,7 +559,7 @@ Your job: decide which project data the changes between versions actually alter,
 - Never report a field just because the excerpt mentions it: the excerpt is context, not a change.
 - When nothing relevant changed, return empty objects. An empty answer is a correct and common answer.
 - Write every free-text value in Spanish, even if the document is in English (proper nouns and technical codes stay as they are).
-- "select" fields: exactly one of allowed_values, never anything else. Number fields (budget, duration, exchange rate, percentage, beneficiaries): a single plain number — expand K/M/MM/B ("USD 200M" → 200000000) and take the midpoint of a range.
+- "select" fields: exactly one of allowed_values, never anything else. "multiselect" fields: a JSON array of allowed_values. Number fields (budget, duration, exchange rate, percentage, beneficiaries): a single plain number — expand K/M/MM/B ("USD 200M" → 200000000) and take the midpoint of a range.
 - "description": only if the changes alter what the project is or its main scope; then write a factual 3-6 sentence summary in Spanish of the NEW version.
 - Phases: set "phasesChanged" to true only if the changes add or remove a phase, or change a phase's name, scope, budget or duration. Then "phases" is the COMPLETE list of phases in the new version (not just the changed ones), each {"name", "scope", "budgetAmount", "budgetAmountUsd", "durationValue", "durationUnit" ("days"|"months"|null)}, in Spanish. Otherwise "phasesChanged": false and "phases": [].
 

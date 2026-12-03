@@ -276,6 +276,9 @@ async function logDebugAgentCall({ supabaseUrl, serviceKey, userId, agentKey, pr
 // real problem. Bumped once already (2026-10-01); if this recurs, raise it
 // further rather than relying on retries.
 
+// Vertical context (projects.verticals, migration_v86) — see api/_verticals.js.
+const { verticalContextBlock } = require('./_verticals');
+
 function json(res, status, body) {
   res.status(status).setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(body));
@@ -630,6 +633,7 @@ async function handler(req, res) {
     const textOnlyProvider = provider === 'groq' || provider === 'bedrock' || provider === 'local';
     const contentBlocks = [];
     let projectText = `PROJECT NAME: ${project.name}\nPROJECT TYPE: ${project.project_type}\nCOUNTRY: ${project.country}\n\nDESCRIPTION:\n${project.description}`;
+    projectText += verticalContextBlock(project);
 
     // Fold in linked success cases (see linkedSuccessCases fetch above) as
     // named reference/precedent material — kept in English only (this is

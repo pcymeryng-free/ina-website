@@ -217,12 +217,22 @@ const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const clampLimit = (v, def, max) => Math.max(1, Math.min(max, Number(v) || def));
 
 const PROJECT_TYPES = ['submarine_cable', 'fiber_backbone_last_mile', 'fixed_wireless_access', 'wholesale_neutral_network',
-  'ai_datacenter', 'satellite_constellation', 'early_warning_system', 'passive_infrastructure', 'other'];
+  'ai_datacenter', 'satellite_constellation', 'early_warning_system', 'passive_infrastructure', 'private_network', 'other'];
+// projects.verticals / programs.verticals (migration_v86) — same values as
+// VERTICALS in assets/platform.js.
+const VERTICALS = ['mining', 'oil_gas', 'agro'];
 const STAGES = ['Not Analyzed', 'Concept Stage', 'Early Structuring', 'Advanced Structuring', 'Investment Ready'];
 const RISK_CATEGORIES = ['legal_regulatory', 'technical', 'financial', 'market_demand', 'environmental_social',
   'governance', 'operational', 'political', 'other'];
 
 const PROJECT_LIST_FIELDS = 'id,name,project_type,country,description,readiness_stage,status,priority,technical_criticality,complexity,budget_amount,budget_amount_usd,generating_entity_name,generating_entity_type,beneficiary_count,created_at';
+
+// Reads `path` asking for the verticals column too; if the database doesn't
+// have it yet (migration_v86 not run), retries without it so the assistant
+// keeps working — rows then simply have no verticals.
+async function restWithVerticals(pathWith, pathWithout, ctx) {
+  try { return await userRest(pathWith, ctx); } catch (e) { return userRest(pathWithout, ctx); }
+}
 
 function projectSummary(p) {
   return {
@@ -230,6 +240,7 @@ function projectSummary(p) {
     name: p.name,
     url: `project.html?id=${p.id}`,
     project_type: p.project_type,
+    verticals: p.verticals || [],
     country: p.country,
     readiness_stage: p.readiness_stage || 'Not Analyzed',
     status: p.status,
@@ -250,6 +261,7 @@ const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Free-text words to look for, e.g. "Córdoba fibra" or a project/entity name.' },
         project_type: { type: 'string', enum: PROJECT_TYPES },
+        vertical: { type: 'string', enum: VERTICALS, description: 'Sector the project\'s digital infrastructure serves (mining, oil_gas, agro).' },
         country: { type: 'string' },
         readiness_stage: { type: 'string', enum: STAGES },
         priority: { type: 'string', enum: ['low', 'medium', 'high'] },
@@ -257,9 +269,14 @@ const TOOLS = [
       },
     },
     async run(args, ctx) {
-      const rows = await userRest(`/projects?select=${PROJECT_LIST_FIELDS}&order=created_at.desc&limit=1000`, ctx);
+      const rows = await restWithVerticals(
+        `/projects?select=${PROJECT_LIST_FIELDS},verticals&order=created_at.desc&limit=1000`,
+        `/projects?select=${PROJECT_LIST_FIELDS}&order=created_at.desc&limit=1000`,
+        ctx
+      );
       const matches = rows.filter((p) => {
         if (args.project_type && p.project_type !== args.project_type) return false;
+        if (args.vertical && !(p.verticals || []).includes(args.vertical)) return false;
         if (args.country && !matchesAll(p.country, args.country)) return false;
         if (args.readiness_stage && (p.readiness_stage || 'Not Analyzed') !== args.readiness_stage) return false;
         if (args.priority && p.priority !== args.priority) return false;
@@ -373,17 +390,21 @@ const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Words to match in name, entity or description.' },
         project_type: { type: 'string', enum: PROJECT_TYPES, description: 'Only Programs eligible for this project type.' },
+        vertical: { type: 'string', enum: VERTICALS, description: 'Only Programs that target this vertical or any vertical.' },
         funding_stage: { type: 'string', enum: ['preparation', 'financing'] },
       },
     },
     async run(args, ctx) {
-      const rows = await userRest(
-        '/programs?program_role=eq.financing&select=id,name,name_en,organization,financing_entity,funding_stage,types,description,description_en&order=name.asc&limit=300',
+      const programFields = 'id,name,name_en,organization,financing_entity,funding_stage,types,description,description_en';
+      const rows = await restWithVerticals(
+        `/programs?program_role=eq.financing&select=${programFields},verticals&order=name.asc&limit=300`,
+        `/programs?program_role=eq.financing&select=${programFields}&order=name.asc&limit=300`,
         ctx
       );
       const matches = rows.filter((p) => {
         if (args.funding_stage && p.funding_stage !== args.funding_stage) return false;
         if (args.project_type && (p.types || []).length && !(p.types || []).includes(args.project_type)) return false;
+        if (args.vertical && (p.verticals || []).length && !(p.verticals || []).includes(args.vertical)) return false;
         if (args.query && !matchesAll([p.name, p.name_en, p.organization, p.financing_entity, p.description].join(' '), args.query)) return false;
         return true;
       });
@@ -396,6 +417,7 @@ const TOOLS = [
           financing_entity: p.financing_entity,
           funding_stage: p.funding_stage,
           eligible_project_types: (p.types || []).length ? p.types : 'any',
+          target_verticals: (p.verticals || []).length ? p.verticals : 'any',
           description: excerpt(ctx.lang === 'en' && p.description_en ? p.description_en : p.description, 350),
         })),
       };
@@ -420,10 +442,14 @@ const TOOLS = [
   },
   {
     name: 'portfolio_summary',
-    description: 'Aggregate numbers over all projects the user can see: total, counts by readiness stage, project type, country and priority, and total budget in USD. Use for "how many…" / overview questions.',
+    description: 'Aggregate numbers over all projects the user can see: total, counts by readiness stage, project type, vertical, country and priority, and total budget in USD. Use for "how many…" / overview questions.',
     parameters: { type: 'object', properties: {} },
     async run(args, ctx) {
-      const rows = await userRest('/projects?select=project_type,readiness_stage,priority,country,budget_amount_usd&limit=2000', ctx);
+      const rows = await restWithVerticals(
+        '/projects?select=project_type,verticals,readiness_stage,priority,country,budget_amount_usd&limit=2000',
+        '/projects?select=project_type,readiness_stage,priority,country,budget_amount_usd&limit=2000',
+        ctx
+      );
       const countBy = (key, fallback) => rows.reduce((acc, p) => {
         const k = p[key] || fallback;
         acc[k] = (acc[k] || 0) + 1;
@@ -433,6 +459,13 @@ const TOOLS = [
         total_projects: rows.length,
         by_readiness_stage: countBy('readiness_stage', 'Not Analyzed'),
         by_project_type: countBy('project_type', 'other'),
+        // A project can have several verticals, so these can add up to more
+        // than total_projects; 'none' = no specific vertical.
+        by_vertical: rows.reduce((acc, p) => {
+          const vs = (p.verticals || []).length ? p.verticals : ['none'];
+          vs.forEach((v) => { acc[v] = (acc[v] || 0) + 1; });
+          return acc;
+        }, {}),
         by_country: countBy('country', 'unknown'),
         by_priority: countBy('priority', 'not set'),
         total_budget_usd: rows.reduce((sum, p) => sum + (Number(p.budget_amount_usd) || 0), 0),
@@ -599,7 +632,7 @@ const PAGE_MAP = `
 
 function buildSystemPrompt({ lang, role, page, hints }) {
   const today = new Date().toISOString().slice(0, 10);
-  return `You are the INA Platform assistant, built into the web platform of INA (International Network Advisors), a consulting firm specialized in digital infrastructure. Users are advisors, administrators and client organizations (governments, regulators, ISPs, cooperatives) who structure and finance telecom/digital-infrastructure projects on this platform.
+  return `You are the INA Platform assistant, built into the web platform of INA (International Network Advisors), a consulting firm specialized in digital infrastructure. Users are advisors, administrators and client organizations (governments, regulators, ISPs, cooperatives) who structure and finance telecom/digital-infrastructure projects on this platform. Every project is digital infrastructure: its project_type is the technology deployed (fiber, satellite, private LTE/5G network, datacenter…) and its optional verticals are the sector(s) it serves (mining, oil_gas, agro) — e.g. a private LTE network in a mine is project_type private_network + vertical mining.
 
 You answer two kinds of questions:
 1. How to use the platform → call search_manual, and use the page map below.

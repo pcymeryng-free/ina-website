@@ -106,6 +106,10 @@
           <label for="fProjectType"><span data-i18n="progfin.filter.projectType">Covers project type</span></label>
           <select id="fProjectType"></select>
         </div>
+        <div class="ffield">
+          <label for="fVertical"><span data-i18n="progfin.filter.vertical">Targets vertical</span></label>
+          <select id="fVertical"></select>
+        </div>
         <div class="ffield" style="flex:1 1 200px;">
           <label for="fSearch"><span data-i18n="dash.filter.search">Search</span></label>
           <input type="search" id="fSearch" placeholder="">
@@ -219,6 +223,7 @@
   const fOrgType = document.getElementById('fOrgType');
   const fFundingStage = document.getElementById('fFundingStage');
   const fProjectType = document.getElementById('fProjectType');
+  const fVertical = document.getElementById('fVertical');
   const fSearch = document.getElementById('fSearch');
 
   function renderStats() {
@@ -268,6 +273,12 @@
       fProjectType.appendChild(new Option(t[lang] || t.en, t.value));
     });
 
+    fVertical.innerHTML = '';
+    fVertical.appendChild(new Option(allLabel, ''));
+    INAPlatform.VERTICALS.forEach((v) => {
+      fVertical.appendChild(new Option(v[lang] || v.en, v.value));
+    });
+
     fSearch.placeholder = lang === 'es' ? 'Nombre del programa u organismo…' : 'Program name or organization…';
   }
 
@@ -275,12 +286,15 @@
     const orgType = fOrgType.value;
     const fundingStage = fFundingStage.value;
     const projectType = fProjectType.value;
+    const vertical = fVertical.value;
     const q = fSearch.value.trim().toLowerCase();
 
     return list.filter((pg) => {
       if (orgType && pg.organization_type !== orgType) return false;
       if (fundingStage && (pg.funding_stage || 'financing') !== fundingStage) return false;
       if (projectType && !programTypes(pg).includes(projectType)) return false;
+      // Empty verticals = any vertical (migration_v86), so it matches too.
+      if (vertical && (pg.verticals || []).length && !pg.verticals.includes(vertical)) return false;
       if (q) {
         const hay = `${pg.name} ${pg.name_en || ''} ${pg.organization} ${pg.organization_en || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -323,6 +337,7 @@
   function mainInnerHtml(pg) {
     const types = programTypes(pg);
     const typeTags = types.map((t) => `<span class="type-tag">${INAPlatform.projectTypeLabel(t)}</span>`).join(' ');
+    const verticalTags = (pg.verticals || []).map((v) => `<span class="type-tag" style="border-color:var(--amber); color:var(--amber-deep);">${INAPlatform.verticalLabel(v)}</span>`).join(' ');
     const badges = [
       `<span class="type-tag">${INAPlatform.programOrgTypeLabel(pg.organization_type)}</span>`,
       `<span class="type-tag funding-stage-tag funding-stage-${pg.funding_stage || 'financing'}">${INAPlatform.programFundingStageLabel(pg.funding_stage || 'financing')}</span>`,
@@ -333,7 +348,7 @@
     return `
       <div class="pgname">${INAPlatform.programDisplayName(pg, lang)}</div>
       <div class="pgmeta">${INAPlatform.programDisplayOrganization(pg, lang)} ${badges.join(' ')}</div>
-      ${typeTags ? `<div style="margin-top:7px; display:flex; flex-wrap:wrap; gap:5px;">${typeTags}</div>` : ''}
+      ${typeTags || verticalTags ? `<div style="margin-top:7px; display:flex; flex-wrap:wrap; gap:5px;">${typeTags} ${verticalTags}</div>` : ''}
     `;
   }
 
@@ -484,11 +499,12 @@
     fOrgType.value = '';
     fFundingStage.value = '';
     fProjectType.value = '';
+    fVertical.value = '';
     fSearch.value = '';
     renderList();
   }
 
-  [fOrgType, fFundingStage, fProjectType].forEach((el) => el.addEventListener('change', renderList));
+  [fOrgType, fFundingStage, fProjectType, fVertical].forEach((el) => el.addEventListener('change', renderList));
   fSearch.addEventListener('input', renderList);
   document.getElementById('fClear').addEventListener('click', clearFilters);
   document.getElementById('fClear2').addEventListener('click', clearFilters);
@@ -504,12 +520,13 @@
       document.documentElement.setAttribute('lang', newLang);
       lang = newLang;
       if (!allPrograms.length) return;
-      const saved = { orgType: fOrgType.value, fundingStage: fFundingStage.value, projectType: fProjectType.value };
+      const saved = { orgType: fOrgType.value, fundingStage: fFundingStage.value, projectType: fProjectType.value, vertical: fVertical.value };
       renderStats();
       populateFilterOptions();
       fOrgType.value = saved.orgType;
       fFundingStage.value = saved.fundingStage;
       fProjectType.value = saved.projectType;
+      fVertical.value = saved.vertical;
       renderList();
     });
   });
